@@ -1429,9 +1429,16 @@ const FUND_INDEX = [
   { code: 'VIU',     name: 'Vanguard FTSE Developed All Cap ex North America ETF',   assetClass: 'International Equity Fund' },
   { code: 'FCIV',    name: 'Fidelity International Value ETF',                       assetClass: 'International Equity Fund' },
   { code: 'FID7680', name: 'Fidelity Global Small Cap Opportunities Fund F',         assetClass: 'Global Small Cap Fund' },
+  { code: 'MTRX',    name: 'Global X Artificial Intelligence Infrastructure Index ETF', assetClass: 'Global Equity Fund' },
+  { code: 'CIF',     name: 'iShares Global Infrastructure Index ETF',                assetClass: 'Global Equity Fund' },
+  { code: 'SSP7957', name: 'BNS Canadian Bank Index CCC Note S933F',                 assetClass: 'Structured Note' },
+  { code: 'SSP7977', name: 'BNS iShares Tech Software ETF CCC Note S3F',             assetClass: 'Structured Note' },
+  { code: 'SSP7969', name: 'BNS US Bank Index CCC Note S250F',                       assetClass: 'Structured Note' },
   { code: 'PIC3101', name: 'Picton Market Neutral Equity Alternative Fund F',        assetClass: 'Alternative / Market Neutral' },
   { code: 'TDB2451', name: 'TD Alternative Commodities Pool F',                      assetClass: 'Alternative / Commodities' },
   { code: 'COP.UN',  name: 'Sprott Physical Copper Trust',                           assetClass: 'Alternative / Commodities' },
+  { code: 'ICN201KA', name: 'KKR Infrastructure Trust F',                            assetClass: 'Alternative / Private' },
+  { code: 'MFC9457', name: 'Mackenzie Northleaf Global Private Equity Fund F',       assetClass: 'Alternative / Private' },
 ];
 
 // Finds a fund's code from its name, for positions typed in by hand without a symbol.
@@ -1450,6 +1457,9 @@ function getAssetClass(symbol, desc) {
   if (mapped) return mapped.assetClass;
   const indexed = FUND_INDEX.find(f => f.code === symbol);
   if (indexed) return indexed.assetClass;
+  // Position Reports list individual bonds by CUSIP. Checked before the name rules so an issuer
+  // like "XYZ International 5% 2030" can't be mistaken for a fund.
+  if (/^cusip/i.test(symbol || '')) return 'Individual Bond';
   const d = (desc || '').toLowerCase();
   if (d.includes('cash balance')) return 'Cash';
   if (d.includes('high interest savings') || d.includes('hisa')) return 'Savings / HISA';
@@ -2285,6 +2295,8 @@ const ALLOC_COLORS = {
   'Tactical Income Fund': '#BA7517',
   'GIC': '#1F6F78',
   'PAR': '#C55A11',
+  'Individual Bond': '#C5D86D',
+  'Structured Note': '#E6B8A2',
   'Canadian Equity Fund': '#FFC000',
   'US Equity Fund': '#5B9BD5',
   'Global Equity Fund': '#2E75B6',
@@ -2292,6 +2304,7 @@ const ALLOC_COLORS = {
   'International Equity Fund': '#2E75B6',
   'Alternative / Market Neutral': '#0F1F3D',
   'Alternative / Commodities': '#7F7F7F',
+  'Alternative / Private': '#B4A7D6',
   'C': '#FFC000', 'CAD': '#FFC000', 'U': '#5B9BD5', 'US': '#5B9BD5',
   'Intl': '#2E75B6', 'Alt': '#0F1F3D', 'PPN': '#7F7F7F', 'Other': '#999',
 };
@@ -2308,15 +2321,18 @@ const GROUP_MAP = [
     { label: 'GIC',      color: '#1F6F78', classes: ['GIC'] },
     { label: 'PPN',      color: '#7F7F7F', classes: ['PPN'] },
     { label: 'PAR',      color: '#C55A11', classes: ['PAR'] },
+    { label: 'Bonds',    color: '#C5D86D', classes: ['Individual Bond'] },
   ]},
   { group: 'Public Equities', subs: [
     { label: 'CAD',      color: '#FFC000', classes: ['Canadian Equity Fund'] },
     { label: 'US',       color: '#5B9BD5', classes: ['US Equity Fund'] },
     { label: 'Intl',     color: '#2E75B6', classes: ['Global Equity Fund', 'International Equity Fund', 'Global Small Cap Fund'] },
+    { label: 'Notes',    color: '#E6B8A2', classes: ['Structured Note'] },
   ]},
   { group: 'Alternatives', subs: [
     { label: 'Mkt Neutral',  color: '#0F1F3D', classes: ['Alternative / Market Neutral'] },
     { label: 'Commod.',  color: '#7F7F7F', classes: ['Alternative / Commodities'] },
+    { label: 'Private',  color: '#B4A7D6', classes: ['Alternative / Private'] },
   ]},
 ];
 
@@ -4874,9 +4890,10 @@ function saveSettings() {
 
 const ASSET_CLASS_OPTIONS = [
   'Cash', 'Savings / HISA', 'Bond Fund', 'Corporate Bond Fund', 'Global Bond Fund',
-  'Tactical Income Fund', 'GIC', 'PPN', 'PAR', 'Canadian Equity Fund', 'US Equity Fund', 'Global Equity Fund',
-  'International Equity Fund', 'Global Small Cap Fund',
-  'Alternative / Market Neutral', 'Alternative / Commodities',
+  'Tactical Income Fund', 'GIC', 'PPN', 'PAR', 'Individual Bond',
+  'Canadian Equity Fund', 'US Equity Fund', 'Global Equity Fund',
+  'International Equity Fund', 'Global Small Cap Fund', 'Structured Note',
+  'Alternative / Market Neutral', 'Alternative / Commodities', 'Alternative / Private',
 ];
 
 const PROPOSAL_SECTIONS = ['Liquidity Sleeve', 'Fixed Income', 'Equity', 'Alternative'];
