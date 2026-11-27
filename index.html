@@ -1468,6 +1468,7 @@ function getAssetClass(symbol, desc) {
   // Position Reports list individual bonds by CUSIP. Checked before the name rules so an issuer
   // like "XYZ International 5% 2030" can't be mistaken for a fund.
   if (/^cusip/i.test(symbol || '')) return 'Individual Bond';
+  if (/^gic/i.test(symbol || '') || /\bgic\b/i.test(desc || '')) return 'GIC';
   const d = (desc || '').toLowerCase();
   if (d.includes('cash balance')) return 'Cash';
   if (d.includes('high interest savings') || d.includes('hisa')) return 'Savings / HISA';
@@ -3063,8 +3064,9 @@ function resetRebalTargets() {
 // import instead, and a fund held in two accounts comes in as two rows.
 const ACCOUNT_NAME_SUGGESTIONS = ['TFSA', 'RRSP', 'Non-Reg', 'Corp', 'RESP', 'LIRA', 'RRIF'];
 
+// "Cash" as a whole word only, so a "Non-Cashable" GIC isn't mistaken for the client's cash.
 function isCashRow(row) {
-  return row.assetClass === 'Cash' || /cash/i.test(row.desc || '');
+  return row.assetClass === 'Cash' || /\bcash\b/i.test(row.desc || '');
 }
 
 function holdingAcctKey(row) {
@@ -3534,7 +3536,7 @@ function syncImplementationFromTargets() {
 }
 
 function getCashHolding() {
-  return (state.holdings || []).find(h => h.assetClass === 'Cash' || /cash/i.test(h.desc || ''));
+  return (state.holdings || []).find(isCashRow);
 }
 
 function computeCashImpact() {
