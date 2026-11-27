@@ -240,6 +240,10 @@ body {
 .btn-dark:hover { background: var(--navy-mid); }
 .btn-secondary { background: var(--white); color: var(--navy); border-color: var(--border-strong); font-weight: 500; }
 .btn-secondary:hover { background: var(--hover); border-color: var(--muted); }
+.seg { display: inline-flex; height: var(--control-h); border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.seg button { border: 0; background: var(--white); color: var(--muted); padding: 0 10px; font: inherit; font-size: 0.75rem; cursor: pointer; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--border-strong); }
+.seg button.on { background: var(--navy); color: #fff; }
 
 /* ── TABLES ── */
 table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -1111,6 +1115,10 @@ td select.ac-select { width: 100%; max-width: 190px; font-size: 0.78rem; color: 
           <button class="btn btn-secondary" onclick="resetRebalTargets()">Reset to Current</button>
           <button class="btn btn-secondary" onclick="showTradeList()">&#x2398; Trade Summary</button>
           <button class="btn btn-secondary" onclick="showCashStatement()" title="Opening cash, each sell and buy, and closing cash, per account">$ Cash Statement</button>
+          <span class="seg" id="np-mode" title="What the printed New Portfolio report shows">
+            <button type="button" class="on" data-mode="new" onclick="setNewPortfolioMode('new')">New only</button>
+            <button type="button" data-mode="changes" onclick="setNewPortfolioMode('changes')">Show changes</button>
+          </span>
           <button class="btn btn-secondary" onclick="printNewPortfolio()">&#x1F5A8; New Portfolio</button>
           <span class="badge">Internal Use Only</span>
         </div>
@@ -3873,32 +3881,62 @@ function groupForAssetClass(cls) {
   return 'Other';
 }
 
+// What the printed New Portfolio report shows: 'new' = only what's held after the trades,
+// 'changes' = before → after for every position, including the ones sold down to zero.
+let newPortfolioMode = 'new';
+
+function setNewPortfolioMode(mode) {
+  newPortfolioMode = mode;
+  document.querySelectorAll('#np-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+}
+
+// Each row carries its dollars before (currentDollars) and after (dollars) the trades, and a
+// status: 'sold' (went to zero), 'trimmed', 'added', 'new', or '' for no change.
 function buildNewPortfolioRows() {
   const h = state.holdings || [];
   const totalMV = h.reduce((s, r) => s + r.mv, 0) || 1;
   const rows = [];
 
   h.forEach(row => {
-    const key = holdingKey(row);
     const currentPct = row.mv / totalMV * 100;
-    const targetPct = rebalTarget(row, totalMV);
-    if (targetPct <= 0.005) return; // sold out entirely
-    const dollars = targetPct / 100 * totalMV;
+    const targetPct = Math.max(0, rebalTarget(row, totalMV));
+    if (targetPct <= 0.005 && currentPct <= 0.005) return; // nothing before or after
+    const diff = targetPct - currentPct;
+    const status = targetPct <= 0.005 ? 'sold'
+      : Math.abs(diff) < REBAL_THRESHOLD ? ''
+      : diff > 0 ? 'added' : 'trimmed';
     const assetClass = row.assetClass || row.cat || getAssetClass(row.symbol, row.desc) || 'Other';
-    rows.push({ desc: row.desc, symbol: row.symbol, assetClass, dollars, isNew: false });
+    rows.push({ desc: row.desc, symbol: row.symbol, assetClass, currentDollars: row.mv,
+      dollars: status === 'sold' ? 0 : targetPct / 100 * totalMV, status });
   });
 
   (state.rebalanceNew || []).forEach(pos => {
     if (!pos.desc || !(pos.targetPct > 0)) return;
-    const dollars = pos.targetPct / 100 * totalMV;
-    rows.push({ desc: pos.desc, symbol: '', assetClass: pos.assetClass || 'Other', dollars, isNew: true });
+    rows.push({ desc: pos.desc, symbol: '', assetClass: pos.assetClass || 'Other', currentDollars: 0,
+      dollars: pos.targetPct / 100 * totalMV, status: 'new' });
   });
 
   return { rows, totalMV };
 }
 
+const NP_TAGS = {
+  sold:    { label: 'SOLD',    color: '#b91c1c' },
+  trimmed: { label: 'TRIMMED', color: '#b45309' },
+  added:   { label: 'ADDED',   color: '#1d4ed8' },
+  new:     { label: 'NEW',     color: '#16a34a' },
+};
+
+function npTag(status) {
+  const t = NP_TAGS[status];
+  return t ? ` <span style="font-size:0.62rem;font-weight:700;color:${t.color};letter-spacing:0.05em;">${t.label}</span>` : '';
+}
+
 function printNewPortfolio() {
-  const { rows, totalMV } = buildNewPortfolioRows();
+  const changes = newPortfolioMode === 'changes';
+  const built = buildNewPortfolioRows();
+  const totalMV = built.totalMV;
+  // "New only" drops what was sold; "Show changes" keeps it at 0%.
+  const rows = changes ? built.rows : built.rows.filter(r => r.status !== 'sold');
   const client = document.getElementById('f-client')?.value || 'Client';
   const date   = document.getElementById('f-date')?.value  || '';
 
@@ -3907,7 +3945,7 @@ function printNewPortfolio() {
   const allocatedDollars = rows.reduce((s, r) => s + r.dollars, 0);
   const unallocated = totalMV - allocatedDollars;
   if (unallocated > totalMV * 0.0005) {
-    rows.push({ desc: 'Unallocated (not yet assigned a target)', symbol: '', assetClass: 'Unallocated', dollars: unallocated, isNew: false });
+    rows.push({ desc: 'Unallocated (not yet assigned a target)', symbol: '', assetClass: 'Unallocated', currentDollars: 0, dollars: unallocated, status: '' });
   }
 
   const grouped = {};
@@ -3916,32 +3954,88 @@ function printNewPortfolio() {
     (grouped[g] = grouped[g] || []).push(r);
   });
 
+  const pct = d => (d / totalMV * 100).toFixed(1) + '%';
+  const cell = 'padding:3px 6px;';
+  const num  = cell + 'text-align:right;';
+  const changeCell = (before, after) => {
+    const d = (after - before) / totalMV * 100;
+    if (Math.abs(d) < REBAL_THRESHOLD) return '—';
+    return `<span style="color:${d > 0 ? '#16a34a' : '#b91c1c'};">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span>`;
+  };
+
   let body = '';
-  let grandDollars = 0;
+  let grandDollars = 0, grandCurrent = 0;
   PORTFOLIO_GROUP_ORDER.forEach(g => {
     const list = grouped[g];
     if (!list || !list.length) return;
-    list.sort((a, b) => b.dollars - a.dollars);
+    // Sold positions sink to the bottom of their group; the rest stay largest first.
+    list.sort((a, b) => (a.status === 'sold') - (b.status === 'sold') || b.dollars - a.dollars || b.currentDollars - a.currentDollars);
     const groupDollars = list.reduce((s, r) => s + r.dollars, 0);
+    const groupCurrent = list.reduce((s, r) => s + r.currentDollars, 0);
     grandDollars += groupDollars;
-    body += `<tr style="background:#f0ede8;font-weight:700;">
-      <td style="padding:4px 6px;" colspan="2">${g}</td>
-      <td style="padding:4px 6px;text-align:right;">${(groupDollars/totalMV*100).toFixed(1)}%</td>
-      <td style="padding:4px 6px;text-align:right;">${fmtC(groupDollars) || '$0'}</td>
-    </tr>`;
+    grandCurrent += groupCurrent;
+    body += changes
+      ? `<tr style="background:#f0ede8;font-weight:700;">
+          <td style="padding:4px 6px;" colspan="2">${g}</td>
+          <td style="padding:4px 6px;text-align:right;">${pct(groupCurrent)}</td>
+          <td style="padding:4px 6px;text-align:right;">${pct(groupDollars)}</td>
+          <td style="padding:4px 6px;text-align:right;">${changeCell(groupCurrent, groupDollars)}</td>
+          <td style="padding:4px 6px;text-align:right;">${fmtC(groupDollars) || '$0'}</td>
+        </tr>`
+      : `<tr style="background:#f0ede8;font-weight:700;">
+          <td style="padding:4px 6px;" colspan="2">${g}</td>
+          <td style="padding:4px 6px;text-align:right;">${pct(groupDollars)}</td>
+          <td style="padding:4px 6px;text-align:right;">${fmtC(groupDollars) || '$0'}</td>
+        </tr>`;
     list.forEach(r => {
       const unalloc = r.assetClass === 'Unallocated';
-      body += `<tr${unalloc ? ' style="color:#b45309;font-style:italic;"' : ''}>
-        <td style="padding:3px 6px;padding-left:14px;">${escHtml(r.desc)}${r.isNew ? ' <span style="font-size:0.62rem;font-weight:700;color:#16a34a;letter-spacing:0.05em;">NEW</span>' : ''}</td>
-        <td style="padding:3px 6px;">${escHtml(r.symbol || '—')}</td>
-        <td style="padding:3px 6px;text-align:right;">${(r.dollars/totalMV*100).toFixed(1)}%</td>
-        <td style="padding:3px 6px;text-align:right;">${fmtC(r.dollars) || '$0'}</td>
+      const sold = r.status === 'sold';
+      if (!changes) {
+        body += `<tr${unalloc ? ' style="color:#b45309;font-style:italic;"' : ''}>
+          <td style="${cell}padding-left:14px;">${escHtml(r.desc)}${r.status === 'new' ? npTag('new') : ''}</td>
+          <td style="${cell}">${escHtml(r.symbol || '—')}</td>
+          <td style="${num}">${pct(r.dollars)}</td>
+          <td style="${num}">${fmtC(r.dollars) || '$0'}</td>
+        </tr>`;
+        return;
+      }
+      const rowStyle = unalloc ? 'color:#b45309;font-style:italic;'
+        : sold ? 'color:#9ca3af;'
+        : r.status === '' ? 'color:#6b7280;' : '';
+      body += `<tr${rowStyle ? ` style="${rowStyle}"` : ''}>
+        <td style="${cell}padding-left:14px;"><span${sold ? ' style="text-decoration:line-through;"' : ''}>${escHtml(r.desc)}</span>${npTag(r.status)}</td>
+        <td style="${cell}">${escHtml(r.symbol || '—')}</td>
+        <td style="${num}">${r.status === 'new' || unalloc ? '—' : pct(r.currentDollars)}</td>
+        <td style="${num}">${pct(r.dollars)}</td>
+        <td style="${num}">${unalloc ? '—' : changeCell(r.currentDollars, r.dollars)}</td>
+        <td style="${num}">${fmtC(r.dollars) || '$0'}</td>
       </tr>`;
     });
   });
 
+  const title = changes ? 'Proposed Portfolio Changes' : 'Proposed New Portfolio';
+  const thead = changes
+    ? `<tr><th>Investment Description</th><th>Symbol</th><th style="text-align:right;">Current %</th><th style="text-align:right;">New %</th><th style="text-align:right;">Change</th><th style="text-align:right;">New Dollar Value</th></tr>`
+    : `<tr><th>Investment Description</th><th>Symbol</th><th style="text-align:right;">Allocation</th><th style="text-align:right;">Dollar Value</th></tr>`;
+  const totalRow = changes
+    ? `<tr style="font-weight:700;border-top:2px solid #0f1f3d;">
+        <td style="padding:5px 6px;" colspan="2">Total</td>
+        <td style="padding:5px 6px;text-align:right;">${pct(grandCurrent)}</td>
+        <td style="padding:5px 6px;text-align:right;">100.0%</td>
+        <td style="padding:5px 6px;"></td>
+        <td style="padding:5px 6px;text-align:right;">${fmtC(grandDollars) || '$0'}</td>
+      </tr>`
+    : `<tr style="font-weight:700;border-top:2px solid #0f1f3d;">
+        <td style="padding:5px 6px;" colspan="2">Total</td>
+        <td style="padding:5px 6px;text-align:right;">100.0%</td>
+        <td style="padding:5px 6px;text-align:right;">${fmtC(grandDollars) || '$0'}</td>
+      </tr>`;
+  const legend = changes
+    ? `<div style="margin-top:0.8rem;font-size:0.68rem;color:#6b7280;">${['new','added','trimmed','sold'].map(s => npTag(s).trim()).join(' &nbsp; ')} &nbsp; — = no change</div>`
+    : '';
+
   const win = window.open('', '_blank', 'width=800,height=900');
-  win.document.write(`<!DOCTYPE html><html><head><title>Proposed New Portfolio — ${escHtml(client)}</title>
+  win.document.write(`<!DOCTYPE html><html><head><title>${title} — ${escHtml(client)}</title>
     <style>
       body { font-family: 'Segoe UI', sans-serif; margin: 0; color: #0f1f3d; }
       table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
@@ -3954,7 +4048,7 @@ function printNewPortfolio() {
         <div style="display:none;font-family:'DM Serif Display',serif;color:#0f1f3d;font-size:1.4rem;line-height:1;">JRL<br><span style="font-size:0.55rem;letter-spacing:0.18em;text-transform:uppercase;color:#6b7280;">Private Wealth</span></div>
       </div>
       <div style="flex:1;padding:0 2.5rem;">
-        <div style="font-family:'DM Serif Display',serif;font-size:1.25rem;color:#0f1f3d;line-height:1.2;">${escHtml(client)} — Proposed New Portfolio</div>
+        <div style="font-family:'DM Serif Display',serif;font-size:1.25rem;color:#0f1f3d;line-height:1.2;">${escHtml(client)} — ${title}</div>
         <div style="font-size:0.75rem;color:#6b7280;margin-top:4px;">${escHtml(date)} &nbsp;|&nbsp; Portfolio Value: ${fmtC(totalMV)}</div>
       </div>
       <div style="text-align:right;font-size:0.72rem;color:#6b7280;line-height:1.9;flex-shrink:0;">
@@ -3965,16 +4059,13 @@ function printNewPortfolio() {
     </div>
     <div style="padding:1.5rem 2rem;">
       <table>
-        <thead><tr><th>Investment Description</th><th>Symbol</th><th style="text-align:right;">Allocation</th><th style="text-align:right;">Dollar Value</th></tr></thead>
+        <thead>${thead}</thead>
         <tbody>
           ${body}
-          <tr style="font-weight:700;border-top:2px solid #0f1f3d;">
-            <td style="padding:5px 6px;" colspan="2">Total</td>
-            <td style="padding:5px 6px;text-align:right;">100.0%</td>
-            <td style="padding:5px 6px;text-align:right;">${fmtC(grandDollars) || '$0'}</td>
-          </tr>
+          ${totalRow}
         </tbody>
       </table>
+      ${legend}
       <div style="margin-top:1.5rem;font-size:0.65rem;color:#6b7280;line-height:1.5;">
         This report reflects the proposed portfolio after the trades on the Rebalancer tab are executed. It is prepared from information received from sources we believe to be reliable and is not an official statement of your positions.
         Please consult your ACPI statements and/or your Advisor to determine which positions are eligible for Canadian Investor Protection Fund coverage (www.cipf.ca), including information as to which positions are held in segregation.
