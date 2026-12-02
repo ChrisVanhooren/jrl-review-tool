@@ -1048,7 +1048,7 @@ td select.ac-select { width: 100%; max-width: 190px; font-size: 0.78rem; color: 
       <div class="card-body">
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;">
           <div class="field-row"><div class="field-label">Client name</div><input class="nw-input" id="f-client" value="" placeholder="e.g. Jane Smith" style="width:100%;text-align:left;" oninput="renderFinal()"></div>
-          <div class="field-row"><div class="field-label">Review date</div><input class="nw-input" id="f-date" value="March 31, 2026" style="width:100%;text-align:left;" oninput="renderFinal()"></div>
+          <div class="field-row"><div class="field-label">Review date</div><input class="nw-input" id="f-date" value="" style="width:100%;text-align:left;" oninput="renderFinal()"></div>
           <div class="field-row"><div class="field-label">Account number</div><input class="nw-input" id="f-acct" value="" placeholder="e.g. 123456" style="width:100%;text-align:left;" oninput="renderFinal()"></div>
         </div>
       </div>
@@ -1356,6 +1356,36 @@ function checkReady() {
   document.getElementById('btn-build').disabled = !ready;
 }
 
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+// "September 28, 2026" — the format the Review date box and every report header use.
+function longDate(d) {
+  return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+// The "As at September 28, 2026" line on a Position Report, or null if there isn't one.
+function findAsAtDate(text) {
+  const m = String(text || '').match(/\bAs\s+(?:at|of)\s+([A-Z][a-z]+)\s+(\d{1,2}),?\s+(\d{4})/i);
+  if (!m) return null;
+  const month = MONTH_NAMES.findIndex(n => n.toLowerCase() === m[1].toLowerCase());
+  return month === -1 ? null : `${MONTH_NAMES[month]} ${+m[2]}, ${m[3]}`;
+}
+
+// How many months the last returns import actually read (0 = it fell back to sample data).
+let returnsRowsImported = 0;
+
+// The date the imported statements are as of: the Position Report's "As at" date, or failing
+// that the last day of the last month on the Rate of Return report.
+function importedStatementDate() {
+  if (state.files.holdings && state.rawImport?.holdings?.asAt) return state.rawImport.holdings.asAt;
+  if (state.files.returns && returnsRowsImported && state.returns.length) {
+    const m = String(state.returns[state.returns.length - 1].period).match(/^([A-Za-z]+)\s+(\d{4})/);
+    const month = m ? MONTH_NAMES.indexOf(m[1]) : -1;
+    if (month !== -1) return longDate(new Date(+m[2], month + 1, 0));
+  }
+  return null;
+}
+
 // ── IMPORT STATEMENTS (from the Holdings tab, for an existing client's data) ──
 async function importStatements() {
   const btn = document.getElementById('btn-build');
@@ -1366,9 +1396,12 @@ async function importStatements() {
   try {
     if (state.files.holdings) await parseHoldings(state.files.holdings);
     if (state.files.returns)  await parseReturns(state.files.returns);
+    const asAt = importedStatementDate();
+    if (asAt) document.getElementById('f-date').value = asAt;
     renderAll();
     const warning = state.files.holdings && state.rawImport?.holdings?.warning;
-    if (statusEl) statusEl.textContent = warning ? '⚠ Imported, but check holdings: ' + warning : 'Imported ✓';
+    const dateNote = asAt ? ` Review date set to ${asAt}.` : ' No statement date found — check the Review date on the Client tab.';
+    if (statusEl) statusEl.textContent = (warning ? '⚠ Imported, but check holdings: ' + warning : 'Imported ✓') + dateNote;
     runImportReview();
   } catch(err) {
     if (statusEl) statusEl.textContent = '⚠ Error: ' + err.message;
@@ -1518,6 +1551,7 @@ async function parseHoldingsXLSX(file) {
   }
 
   const _importLog = { filename: file.name, importedAt: new Date().toISOString(), skipped: [] };
+  _importLog.asAt = findAsAtDate(rows.slice(0, 15).flat().filter(c => c != null).join(' '));
 
   const headers = rows[headerRow].map(c => String(c || '').toLowerCase().trim());
   const idx = {
@@ -1678,6 +1712,7 @@ async function parseHoldingsPDF(file) {
     let items = (await page.getTextContent()).items
       .filter(it => it.str.trim())
       .map(it => ({ str: it.str.trim(), x: it.transform[4], y: it.transform[5], right: it.transform[4] + it.width }));
+    if (!_importLog.asAt) _importLog.asAt = findAsAtDate(items.map(it => it.str).join(' '));
 
     const pageCols = findPositionReportColumns(items);
     if (pageCols) cols = pageCols;
@@ -1867,6 +1902,7 @@ async function parseReturnsPDF(file) {
     }
   }
 
+  returnsRowsImported = rows.length;
   state.returns = rows.length > 0 ? rows : getDefaultReturns();
 }
 
@@ -1907,6 +1943,7 @@ async function parseReturnsXLSX(file) {
   state.rawImport = state.rawImport || {};
   state.rawImport.returns = _retLog;
 
+  returnsRowsImported = result.length;
   state.returns = result.length > 0 ? result : getDefaultReturns();
 }
 
@@ -4901,6 +4938,7 @@ function resetClientState() {
   const btnBuild = document.getElementById('btn-build');    if (btnBuild) btnBuild.disabled = true;
   const importStatus = document.getElementById('import-status'); if (importStatus) importStatus.textContent = '';
   document.getElementById('f-client').value = '';
+  document.getElementById('f-date').value = longDate(new Date());
   document.getElementById('topbar-client').textContent  = '';
   document.getElementById('btn-topbar-save').style.display = 'none';
 
@@ -5177,6 +5215,9 @@ loadSettings().then(() => {
   renderHoldingsLibrary();
   renderProposalTemplate();
 });
+
+// Start with today's date until a client is loaded or a statement is imported.
+document.getElementById('f-date').value = longDate(new Date());
 
 // Load client list on startup
 loadClientList();
